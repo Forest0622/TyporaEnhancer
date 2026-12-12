@@ -297,7 +297,7 @@ find /Applications/Typora.app -name "*.bak_enhancer" | while read b; do mv "$b" 
 
 1. **ObjC hook 永远优先** —— 只要 `LicenseManager` 类存在，hook 就生效，和 JS 层无关
 2. **按名字找，不按偏移找** —— `NSClassFromString` + `@selector` 是版本无关的
-3. **JS patch 是锦上添花** —— 功能解锁靠 ObjC hook，JS patch 只是让 UI 显示已激活
+3. **JS patch 是锦上添花** —— 功能开关靠 ObjC hook，JS patch 只是让 UI 显示已激活
 4. **WKWebView 注入兜底** —— 每秒强制注入 JS state，对抗 JS 层重置
 5. **Finder 启动永远不行** —— DYLD_INSERT_LIBRARIES 必须终端直接启动
 
