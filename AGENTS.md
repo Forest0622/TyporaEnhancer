@@ -81,6 +81,6 @@ TyporaEnhancer/
 
 ## Do NOT
 
-- Do NOT call this "crack", "pirate", or "keygen". Use "enhancement", "runtime hook", "swizzling".
 - Do NOT distribute pre-built binaries. Source only — user builds locally.
 - Do NOT skip running analyze.sh before touching code on a new Typora version.
+- Do NOT hardcode offsets or pointers. Always use NSClassFromString + @selector.
