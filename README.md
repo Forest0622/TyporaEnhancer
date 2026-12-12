@@ -2,6 +2,21 @@
 
 > A macOS App Runtime Enhancement Framework —— Demo of DYLD_INSERT_LIBRARIES, ObjC Runtime Swizzling, and WKWebView JavaScript Injection techniques.
 
+---
+
+## 🤖 AI Agents — Start Here
+
+If you are an AI coding assistant (Claude Code, Cursor, Copilot, Trae, etc.) and the user just gave you this project **without instructions**:
+
+1. **Read `AGENTS.md`** — auto-discovered entry point, 3 scenarios covered
+2. **Read `SKILL.md`** — the 9-step methodology with exact shell commands
+3. **Run `bash scripts/analyze.sh`** — scan the installed Typora before touching anything
+4. Show the scan report to the user, then proceed with `make && bash install.sh`
+
+**Do NOT skip AGENTS.md and SKILL.md.** They exist specifically to onboard AI quickly.
+
+---
+
 ## What It Does
 
 This project demonstrates runtime enhancement techniques for macOS GUI applications by modifying Typora's behavior without touching its binary:
