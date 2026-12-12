@@ -1,0 +1,12 @@
+# Build products
+dist/
+*.dylib
+*.o
+
+# macOS
+.DS_Store
+
+# Editors
+.vscode/
+.idea/
+*.swp
