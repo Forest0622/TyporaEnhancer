@@ -239,17 +239,56 @@ DYLD_INSERT_LIBRARIES="$HOME/Library/Application Support/TyporaEnhancer/typora_e
 
 ---
 
-## 8. 故障回退
+## 8. 故障排查 & 回退
 
-如果新版本完全不工作：
-
+### 8a. 快速一键重置（先试这个）
 ```bash
-# 回退
-./uninstall.sh
+bash uninstall.sh && make clean && make && bash install.sh
+```
 
-# 或者手动
-cp /Applications/Typora_bak /Applications/Typora.app/Contents/MacOS/Typora
+### 8b. 场景诊断
+
+**崩溃（PID 秒死）**
+```bash
+LATEST=$(ls -t ~/Library/Logs/DiagnosticReports/Typora*.ips 2>/dev/null | head -1)
+grep -E "EXC_BAD|SIGSEGV|typora_enhancer" "$LATEST" | head -20
+# 可能原因：hook 了不响应该 selector 的类 → 用 analyze.sh 再确认一次类名
+```
+
+**启动成功但试用弹窗还在**
+```bash
+# Finder/Dock 启动会清 DYLD_INSERT_LIBRARIES！
+pgrep -fa Typora | grep -c /bin/zsh  # 应该 >0
+# 验证 dylib 加载
+DYLD_PRINT_LIBRARIES=1 bash ~/bin/typora 2>&1 | grep typora_enhancer
+```
+
+**许可证页显示"未激活"但无弹窗**
+```bash
+# ObjC hook 生效了，JS patch 没生效
+grep -c 'P=true' /Applications/Typora.app/.../LicenseIndex*.js
+grep -c '\(true\)' /Applications/Typora.app/.../main.js
+# → 用 analyze.sh 看新 JS 的 useState 链，更新 install.sh 的 sed
+```
+
+**"cannot be verified by developer"**
+```bash
+xattr -d com.apple.quarantine /Applications/Typora.app
 codesign --force --deep --sign - /Applications/Typora.app
+```
+
+**SIP / codesign runtime flag**
+```bash
+codesign -dv /Applications/Typora.app 2>&1 | grep flags
+# 应该不含 "runtime"
+csrutil status
+```
+
+### 8c. 手动回退
+```bash
+bash uninstall.sh
+# 或者手动还原 JS 备份
+find /Applications/Typora.app -name "*.bak_enhancer" | while read b; do mv "$b" "${b%.bak_enhancer}"; done
 ```
 
 ---

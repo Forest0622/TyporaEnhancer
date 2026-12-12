@@ -34,7 +34,7 @@
 
 ### Case 3: User says "help me fix it" (something broken)
 ```
-1. Read .ai/troubleshooting.md
+1. Read SKILL.md Step 8 (故障排查 & 回退)
 2. Check crash logs: ~/Library/Logs/DiagnosticReports/Typora*.ips
 3. Quick reset: bash uninstall.sh && make clean && make && bash install.sh
 4. If still broken → re-run scripts/analyze.sh, compare with baseline
@@ -59,10 +59,6 @@ TyporaEnhancer/
 ├── AGENTS.md             ← YOU ARE HERE (auto-discovered entry point)
 ├── SKILL.md              ← 🧠 Full 9-step methodology (READ THIS NEXT)
 ├── README.md             ← Human-readable overview
-├── .ai/
-│   ├── quick-start.md    ← Quick install prompt block
-│   ├── architecture.md   ← Technical reference for code mods
-│   └── troubleshooting.md ← Diagnostic checklist
 ├── scripts/
 │   └── analyze.sh        ← 🔍 Scanner — run this FIRST on any new version
 ├── versions/

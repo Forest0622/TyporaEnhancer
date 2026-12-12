@@ -124,16 +124,15 @@ codesign --force --deep --sign - /Applications/Typora.app
 
 ```
 TyporaEnhancer/
-├── src/
-│   └── typora_enhancer.m       # 85-line ObjC hook dylib source
-├── scripts/
-│   └── patch_js.sh             # Static JS patches
-├── dist/
-│   └── typora_enhancer.dylib   # Compiled binary (run `make`)
-├── Makefile
-├── install.sh                  # One-click installer
-├── README.md
-└── LICENSE                     # MIT
+├── AGENTS.md                # 🤖 AI auto-onboarding (zero-prompt entry)
+├── SKILL.md                 # 🧠 9-step methodology for any version
+├── src/typora_enhancer.m    # ObjC hook dylib source (version-agnostic)
+├── scripts/analyze.sh       # 🔍 Scanner for new Typora versions
+├── versions/1.14.18.md      # Baseline — verified working
+├── Makefile                 # make / make clean
+├── install.sh               # Adaptive installer
+├── uninstall.sh             # Full rollback
+└── LICENSE                  # MIT
 ```
 
 ## License
