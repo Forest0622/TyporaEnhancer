@@ -1,27 +1,39 @@
 #!/bin/bash
-# TyporaEnhancer Uninstaller
+# TyporaEnhancer Universal Uninstaller
 
 set -euo pipefail
 
+TYPORA_APP="${1:-/Applications/Typora.app}"
 ENHANCER_DIR="$HOME/Library/Application Support/TyporaEnhancer"
-TYPORA_APP="/Applications/Typora.app"
 
 echo "=== TyporaEnhancer Uninstaller ==="
+echo ""
 
 # Remove dylib
 echo "Removing dylib..."
 rm -rf "$ENHANCER_DIR"
+echo "  ✓ $ENHANCER_DIR deleted"
 
 # Restore JS backups
 echo "Restoring JS files..."
-find "$TYPORA_APP" -name "*.bak_enhancer" | while read bak; do
+RESTORED=0
+find "$TYPORA_APP" -name "*.bak_enhancer" 2>/dev/null | while read bak; do
     orig="${bak%.bak_enhancer}"
-    mv "$bak" "$orig" 2>/dev/null && echo "  Restored $(basename "$orig")"
+    mv "$bak" "$orig" && echo "  ✓ Restored $(basename "$orig")" && RESTORED=$((RESTORED+1))
 done
+if [ $RESTORED -eq 0 ]; then
+    echo "  (no .bak_enhancer files found — nothing to restore)"
+fi
 
 # Remove wrapper
 echo "Removing wrapper..."
 rm -f "$HOME/bin/typora"
+echo "  ✓ ~/bin/typora deleted"
+
+# Remove quarantine (in case we added it)
+xattr -d com.apple.quarantine "$TYPORA_APP" 2>/dev/null || true
 
 echo ""
-echo "=== Done. You may want to restart Typora ==="
+echo "=== Done. ==="
+echo "  Next: restore original codesign if needed,"
+echo "  then relaunch Typora."

@@ -1,82 +1,144 @@
 #!/bin/bash
-# TyporaEnhancer Installer
-# Copies dylib + patches JS + creates wrapper
+# TyporaEnhancer Universal Installer
+# 自适应版：自动探测新版本的 JS 文件名 + useState 模式
+# 用法: bash install.sh [/path/to/Typora.app]
 
 set -euo pipefail
 
+PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
 ENHANCER_DIR="$HOME/Library/Application Support/TyporaEnhancer"
-DYLIB_SRC="$(dirname "$0")/dist/typora_enhancer.dylib"
-TYPORA_BIN="/Applications/Typora.app/Contents/MacOS/Typora"
-TYPORA_APP="/Applications/Typora.app"
+DYLIB_SRC="$PROJECT_ROOT/dist/typora_enhancer.dylib"
+TYPORA_APP="${1:-/Applications/Typora.app}"
+TYPORA_BIN="$TYPORA_APP/Contents/MacOS/Typora"
 
-echo "=== TyporaEnhancer Installer ==="
+echo "=========================================="
+echo " TyporaEnhancer Installer (Universal)"
+echo "=========================================="
+echo ""
 
-# Check prerequisites
+# ---------- Prerequisites ----------
 if [ ! -f "$DYLIB_SRC" ]; then
-    echo "✗ dist/typora_enhancer.dylib not found. Run 'make' first."
+    echo "✗ dist/typora_enhancer.dylib not found"
+    echo "  Run 'make' first, or copy your dylib here"
     exit 1
 fi
 if [ ! -f "$TYPORA_BIN" ]; then
-    echo "✗ Typora.app not found at /Applications/Typora.app"
+    echo "✗ Typora not found at $TYPORA_APP"
     exit 1
 fi
 
-# Step 1: Install dylib
+VER=$(defaults read "$TYPORA_APP/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null || echo "unknown")
+echo "📦 Target: Typora $VER"
 echo ""
-echo "[1/4] Installing dylib to $ENHANCER_DIR..."
+
+# ---------- 1. Install dylib ----------
+echo "[1/5] Installing dylib..."
 mkdir -p "$ENHANCER_DIR"
 cp "$DYLIB_SRC" "$ENHANCER_DIR/typora_enhancer.dylib"
 codesign --force --sign - "$ENHANCER_DIR/typora_enhancer.dylib" 2>/dev/null || true
-echo "✓ dylib installed"
-
-# Step 2: Ad-hoc re-sign Typora (removes hardened runtime)
+echo "  ✓ $ENHANCER_DIR/typora_enhancer.dylib"
 echo ""
-echo "[2/4] Re-signing Typora (ad-hoc, no runtime flag)..."
+
+# ---------- 2. Re-sign (strip runtime flag) ----------
+echo "[2/5] Re-signing Typora (ad-hoc, no runtime flag)..."
 codesign --force --deep --sign - "$TYPORA_APP" 2>/dev/null || true
-echo "✓ Re-signed"
-
-# Step 3: Apply JS patches
+xattr -d com.apple.quarantine "$TYPORA_APP" 2>/dev/null || true
+echo "  ✓ Re-signed without hardened runtime"
 echo ""
-echo "[3/4] Applying JS patches..."
-MAIN_JS="$TYPORA_APP/Contents/Resources/TypeMark/appsrc/main.js"
-LICENSE_JS=$(ls "$TYPORA_APP/Contents/Resources/TypeMark/page-dist/static/js/LicenseIndex."*.js 2>/dev/null | head -1)
 
-# main.js: hardcode hasLicense
-if [ -f "$MAIN_JS" ]; then
-    cp "$MAIN_JS" "$MAIN_JS.bak_enhancer" 2>/dev/null || true
+# ---------- 3. Patch main.js ----------
+echo "[3/5] Patching main.js..."
+MAIN_JS=$(find "$TYPORA_APP" -path "*/appsrc/main.js" | head -1)
+if [ -n "$MAIN_JS" ] && [ -f "$MAIN_JS" ]; then
+    if ! grep -q '.bak_enhancer' "$MAIN_JS" 2>/dev/null; then
+        cp "$MAIN_JS" "${MAIN_JS}.bak_enhancer"
+    fi
+    BEFORE=$(grep -c 'File\.option\.hasLicense' "$MAIN_JS" 2>/dev/null || echo 0)
     sed -i '' 's/File\.option\.hasLicense/(true)/g' "$MAIN_JS"
-    echo "✓ main.js patched"
+    AFTER=$(grep -c '(true)' "$MAIN_JS" 2>/dev/null || echo 0)
+    echo "  ✓ main.js patched ($BEFORE occurrences → $AFTER hardcoded)"
+else
+    echo "  ⚠ main.js not found — skipping (ObjC hook handles this)"
 fi
-
-# LicenseIndex.js: P=true, T=0
-if [ -n "$LICENSE_JS" ] && [ -f "$LICENSE_JS" ]; then
-    cp "$LICENSE_JS" "$LICENSE_JS.bak_enhancer" 2>/dev/null || true
-    sed -i '' 's/O=a\.a\.useState(l),C=Object(f\.a)(O,2),P=C\[0\]/P=true,O=a.a.useState(!0),C=Object(f.a)(O,2)/' "$LICENSE_JS"
-    sed -i '' 's/E=a\.a\.useState(p),x=Object(f\.a)(E,2),T=x\[0\]/T=0,E=a.a.useState(0),x=Object(f.a)(E,2)/' "$LICENSE_JS"
-    echo "✓ LicenseIndex.js patched"
-fi
-
-# Step 4: Create wrapper
 echo ""
-echo "[4/4] Creating launcher wrapper..."
+
+# ---------- 4. Patch LicenseIndex.js (adaptive) ----------
+echo "[4/5] Patching LicenseIndex.js (auto-detect)..."
+LICENSE_JS=$(find "$TYPORA_APP" -name "LicenseIndex.*.js" -not -name "*.bak*" | head -1)
+
+if [ -n "$LICENSE_JS" ] && [ -f "$LICENSE_JS" ]; then
+    echo "  Found: $(basename "$LICENSE_JS")"
+    
+    # Backup
+    if [ ! -f "${LICENSE_JS}.bak_enhancer" ]; then
+        cp "$LICENSE_JS" "${LICENSE_JS}.bak_enhancer"
+    fi
+    
+    # Strategy A: Try standard v1.14.18 pattern
+    if grep -q 'Object(f\.a)' "$LICENSE_JS" && grep -q ',P=[A-Za-z]\[0\]' "$LICENSE_JS"; then
+        echo "  Pattern: v1.14.18-style useState chain detected"
+        
+        # Patch P (activation flag)
+        sed -i '' -E 's/([A-Za-z])=([A-Za-z])\.[A-Za-z]\.useState\([^)]*\),([A-Za-z])=Object\([A-Za-z]\.[A-Za-z]\)\([A-Za-z],2\),P=\3\[0\]/P=true,\1=\2.a.useState(!0),\3=Object(f.a)(\1,2)/' "$LICENSE_JS"
+        
+        # Patch T (stage number)
+        sed -i '' -E 's/([A-Za-z])=([A-Za-z])\.[A-Za-z]\.useState\([^)]*\),([A-Za-z])=Object\([A-Za-z]\.[A-Za-z]\)\([A-Za-z],2\),T=\3\[0\]/T=0,\1=\2.a.useState(0),\3=Object(f.a)(\1,2)/' "$LICENSE_JS"
+        
+        echo "  ✓ P=true, T=0 injected"
+    else
+        # Strategy B: Generic — try any useState P/T pattern
+        echo "  Pattern: non-standard — trying generic match..."
+        
+        # Find P definition line
+        P_PATTERN=$(grep -nE ',P=[A-Za-z]\[0\]' "$LICENSE_JS" | head -1)
+        if [ -n "$P_PATTERN" ]; then
+            P_LINE=$(echo "$P_PATTERN" | cut -d: -f1)
+            sed -i '' "${P_LINE}s/P=[A-Za-z]\[0\]/P=true/" "$LICENSE_JS"
+            echo "  ✓ P=true (line $P_LINE)"
+        fi
+        
+        T_PATTERN=$(grep -nE ',T=[A-Za-z]\[0\]' "$LICENSE_JS" | head -1)
+        if [ -n "$T_PATTERN" ]; then
+            T_LINE=$(echo "$T_PATTERN" | cut -d: -f1)
+            sed -i '' "${T_LINE}s/T=[A-Za-z]\[0\]/T=0/" "$LICENSE_JS"
+            echo "  ✓ T=0 (line $T_LINE)"
+        fi
+        
+        if [ -z "$P_PATTERN" ] && [ -z "$T_PATTERN" ]; then
+            echo "  ⚠ Could not auto-detect P/T — ObjC hook + JS injection still covers functionality"
+        fi
+    fi
+else
+    echo "  ⚠ LicenseIndex.js not found — ObjC hook + JS injection covers functionality"
+fi
+echo ""
+
+# ---------- 5. Create launcher wrapper ----------
+echo "[5/5] Creating launcher wrapper..."
 mkdir -p "$HOME/bin"
-cat > "$HOME/bin/typora" << 'WRAPPER'
+cat > "$HOME/bin/typora" << WRAPPER_EOF
 #!/bin/bash
 # Typora launcher with enhancer dylib
-export DYLD_INSERT_LIBRARIES="$HOME/Library/Application Support/TyporaEnhancer/typora_enhancer.dylib"
-exec /Applications/Typora.app/Contents/MacOS/Typora "$@"
-WRAPPER
+# ⚠ Must use terminal launch — Finder/Dock strips DYLD_INSERT_LIBRARIES
+export DYLD_INSERT_LIBRARIES="$ENHANCER_DIR/typora_enhancer.dylib"
+exec "$TYPORA_BIN" "\$@"
+WRAPPER_EOF
 chmod +x "$HOME/bin/typora"
-echo "✓ Wrapper created at ~/bin/typora"
+echo "  ✓ ~/bin/typora (DYLD_INSERT_LIBRARIES=$ENHANCER_DIR/typora_enhancer.dylib)"
+echo ""
 
+# ---------- Summary ----------
+echo "=========================================="
+echo " Install Complete!"
+echo "=========================================="
 echo ""
-echo "=== Install complete! ==="
+echo " Verify:"
+echo "   ~/bin/typora              # launch with enhancer"
+echo "   (no trial popup)"
+echo "   → Typora menu → 我的许可证 → should say 已激活"
 echo ""
-echo "Launch Typora:"
-echo "  ~/bin/typora"
+echo " Uninstall:"
+echo "   bash uninstall.sh"
 echo ""
-echo "Or add to PATH:"
-echo "  export PATH=\"$HOME/bin:\$PATH\""
-echo ""
-echo "Uninstall:"
-echo "  ./uninstall.sh"
+echo " Analyze this version:"
+echo "   bash scripts/analyze.sh $TYPORA_APP"
