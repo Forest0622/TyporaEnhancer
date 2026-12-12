@@ -1,9 +1,9 @@
 CC = clang
 CFLAGS = -dynamiclib -arch arm64 -framework Foundation -framework AppKit -framework WebKit -fno-objc-arc
-SRC = src/typora_enhancer.m
-OUT = dist/typora_enhancer.dylib
+SRC = src/hook.m
+OUT = dist/hook.dylib
 
-.PHONY: all clean install sign
+.PHONY: all clean
 
 all: $(OUT)
 
@@ -16,6 +16,3 @@ $(OUT): $(SRC)
 
 clean:
 	rm -rf dist/
-
-install: all
-	@bash install.sh

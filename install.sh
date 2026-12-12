@@ -7,7 +7,7 @@ set -euo pipefail
 
 PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
 ENHANCER_DIR="$HOME/Library/Application Support/TyporaEnhancer"
-DYLIB_SRC="$PROJECT_ROOT/dist/typora_enhancer.dylib"
+DYLIB_SRC="$PROJECT_ROOT/dist/hook.dylib"
 TYPORA_APP="${1:-/Applications/Typora.app}"
 TYPORA_BIN="$TYPORA_APP/Contents/MacOS/Typora"
 
@@ -18,7 +18,7 @@ echo ""
 
 # ---------- Prerequisites ----------
 if [ ! -f "$DYLIB_SRC" ]; then
-    echo "✗ dist/typora_enhancer.dylib not found"
+    echo "✗ dist/hook.dylib not found"
     echo "  Run 'make' first, or copy your dylib here"
     exit 1
 fi
@@ -34,9 +34,9 @@ echo ""
 # ---------- 1. Install dylib ----------
 echo "[1/5] Installing dylib..."
 mkdir -p "$ENHANCER_DIR"
-cp "$DYLIB_SRC" "$ENHANCER_DIR/typora_enhancer.dylib"
-codesign --force --sign - "$ENHANCER_DIR/typora_enhancer.dylib" 2>/dev/null || true
-echo "  ✓ $ENHANCER_DIR/typora_enhancer.dylib"
+cp "$DYLIB_SRC" "$ENHANCER_DIR/hook.dylib"
+codesign --force --sign - "$ENHANCER_DIR/hook.dylib" 2>/dev/null || true
+echo "  ✓ $ENHANCER_DIR/hook.dylib"
 echo ""
 
 # ---------- 2. Re-sign (strip runtime flag) ----------
@@ -120,11 +120,11 @@ cat > "$HOME/bin/typora" << WRAPPER_EOF
 #!/bin/bash
 # Typora launcher with enhancer dylib
 # ⚠ Must use terminal launch — Finder/Dock strips DYLD_INSERT_LIBRARIES
-export DYLD_INSERT_LIBRARIES="$ENHANCER_DIR/typora_enhancer.dylib"
+export DYLD_INSERT_LIBRARIES="$ENHANCER_DIR/hook.dylib"
 exec "$TYPORA_BIN" "\$@"
 WRAPPER_EOF
 chmod +x "$HOME/bin/typora"
-echo "  ✓ ~/bin/typora (DYLD_INSERT_LIBRARIES=$ENHANCER_DIR/typora_enhancer.dylib)"
+echo "  ✓ ~/bin/typora (DYLD_INSERT_LIBRARIES=$ENHANCER_DIR/hook.dylib)"
 echo ""
 
 # ---------- Summary ----------
@@ -140,5 +140,3 @@ echo ""
 echo " Uninstall:"
 echo "   bash uninstall.sh"
 echo ""
-echo " Analyze this version:"
-echo "   bash scripts/analyze.sh $TYPORA_APP"
