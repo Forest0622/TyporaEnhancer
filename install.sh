@@ -46,8 +46,23 @@ xattr -d com.apple.quarantine "$TYPORA_APP" 2>/dev/null || true
 echo "  ✓ Re-signed without hardened runtime"
 echo ""
 
-# ---------- 3. Patch main.js ----------
-echo "[3/5] Patching main.js..."
+# ---------- 3. Patch frame.js (critical — controls all license state) ----------
+echo "[3/6] Patching frame.js..."
+FRAME_JS=$(find "$TYPORA_APP" -path "*/appsrc/window/frame.js" | head -1)
+if [ -n "$FRAME_JS" ] && [ -f "$FRAME_JS" ]; then
+    if ! grep -q '.bak_enhancer' "$FRAME_JS" 2>/dev/null; then
+        cp "$FRAME_JS" "${FRAME_JS}.bak_enhancer"
+    fi
+    BEFORE=$(grep -c 'File\.option\.hasLicense' "$FRAME_JS" 2>/dev/null || echo 0)
+    sed -i '' 's/File\.option\.hasLicense/(true)/g' "$FRAME_JS"
+    echo "  ✓ frame.js patched ($BEFORE occurrences)"
+else
+    echo "  ⚠ frame.js not found"
+fi
+echo ""
+
+# ---------- 4. Patch main.js ----------
+echo "[4/6] Patching main.js..."
 MAIN_JS=$(find "$TYPORA_APP" -path "*/appsrc/main.js" | head -1)
 if [ -n "$MAIN_JS" ] && [ -f "$MAIN_JS" ]; then
     if ! grep -q '.bak_enhancer' "$MAIN_JS" 2>/dev/null; then
@@ -55,15 +70,14 @@ if [ -n "$MAIN_JS" ] && [ -f "$MAIN_JS" ]; then
     fi
     BEFORE=$(grep -c 'File\.option\.hasLicense' "$MAIN_JS" 2>/dev/null || echo 0)
     sed -i '' 's/File\.option\.hasLicense/(true)/g' "$MAIN_JS"
-    AFTER=$(grep -c '(true)' "$MAIN_JS" 2>/dev/null || echo 0)
-    echo "  ✓ main.js patched ($BEFORE occurrences → $AFTER hardcoded)"
+    echo "  ✓ main.js patched ($BEFORE occurrences)"
 else
-    echo "  ⚠ main.js not found — skipping (ObjC hook handles this)"
+    echo "  ⚠ main.js not found — skipping"
 fi
 echo ""
 
-# ---------- 4. Patch LicenseIndex.js (adaptive) ----------
-echo "[4/5] Patching LicenseIndex.js (auto-detect)..."
+# ---------- 5. Patch LicenseIndex.js (adaptive) ----------
+echo "[5/6] Patching LicenseIndex.js (auto-detect)..."
 LICENSE_JS=$(find "$TYPORA_APP" -name "LicenseIndex.*.js" -not -name "*.bak*" | head -1)
 
 if [ -n "$LICENSE_JS" ] && [ -f "$LICENSE_JS" ]; then
@@ -114,7 +128,7 @@ fi
 echo ""
 
 # ---------- 5. Create launcher wrapper ----------
-echo "[5/5] Creating launcher wrapper..."
+echo "[6/6] Creating launcher wrapper..."
 mkdir -p "$HOME/bin"
 cat > "$HOME/bin/typora" << WRAPPER_EOF
 #!/bin/bash

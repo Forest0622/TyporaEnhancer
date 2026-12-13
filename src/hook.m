@@ -1,13 +1,13 @@
-// RuntimeHook — macOS Runtime Method Swizzling Framework
+// TyporaEnhancer — macOS Runtime Hook for Typora
 //
-// Demonstrates DYLD_INSERT_LIBRARIES + ObjC runtime method_setImplementation
-// + WKWebView evaluateJavaScript injection on macOS.
+// Strategy:
+//   1. DYLD_INSERT_LIBRARIES injects this dylib at load time
+//   2. ObjC runtime hooks LicenseManager → always return licensed
+//   3. WKUserScript pre-injected into every WKWebView before React loads
+//   4. NSWindow/NSAlert hooks block any remaining license popups
 //
-// TARGET: Customizable. Set TARGET_CLASS / TARGET_METHODS below,
-// or pass them via environment variables at load time.
-//
-// Build:   clang -dynamiclib -arch arm64 -framework Foundation -framework AppKit -framework WebKit -fno-objc-arc -o runtime_hook.dylib runtime_hook.m
-// Run:     DYLD_INSERT_LIBRARIES=./runtime_hook.dylib /path/to/target.app
+// Build:   make
+// Install: bash install.sh
 
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
@@ -15,26 +15,22 @@
 #import <objc/runtime.h>
 
 // ============================================================
-// Config — edit these for your target app
+// Config
 // ============================================================
 
-// The ObjC class to hook (run-time lookup, works for any app version)
 static const char *TARGET_CLASS = "LicenseManager";
 
-// Methods to override → return YES
 static const char *RETURN_YES[] = {
     "hasLicense",
     "shouldPreventLicensePanelShow",
     NULL
 };
 
-// Methods to override → return NO  
 static const char *RETURN_NO[] = {
     "cannotContonueUse:",
     NULL
 };
 
-// Methods to override → return fixed int
 static const char *RETURN_INT[] = {
     "dayRemains",
     "dayRemainsFrom:",
@@ -42,19 +38,29 @@ static const char *RETURN_INT[] = {
 };
 static int RETURN_INT_VALUE = 36500;
 
-// Methods to suppress (no-op void)
 static const char *NOP_METHODS[] = {
     "showLicenseIfNeeded",
     "showLicense:",
     "showWelcome",
+    "showWelcome:",
     "showTrailEnd",
     "validateDevTrailEnd",
     "postNotification",
     "unfillLicense",
+    "displayIfNeeded",
+    "showWhatsNew:",
+    "showNeedEnableThisFeatureAlert",
+    "showError:detail:",
+    "showDialog:buttons:checkbox:callback:",
     NULL
 };
 
-// Window controllers to suppress
+static const char *BLOCK_ALERT[] = {
+    "runModal",
+    "runModalWithPrintInfo:",
+    NULL
+};
+
 static const char *SUPPRESS_WINDOWS[] = {
     "LicenseWindowController",
     "WelcomeWindowController",
@@ -62,7 +68,7 @@ static const char *SUPPRESS_WINDOWS[] = {
 };
 
 // ============================================================
-// Hook implementations
+// Hook primitives
 // ============================================================
 
 static void _h(Class c, SEL s, IMP n) {
@@ -83,37 +89,183 @@ static void _blk_load(id self, SEL _cmd) {
     if (sp) ((void(*)(id,SEL))sp)(self, _cmd);
     [(NSWindowController*)self window].alphaValue = 0.0;
 }
+static NSInteger _runmodal_block(id s, SEL _c) { return 0; }
+static NSInteger _runmodal_block_arg(id s, SEL _c, id a) { return 0; }
 
 // ============================================================
-// WKWebView periodic JS injection
+// WKUserScript — pre-inject before React executes
 // ============================================================
 
-static void _inject(NSArray *wins) {
-    static NSString *js = @"try{"
-        @"if(window._options){window._options.hasLicense=true;"
-        @"window._options.hasActivated=true;"
-        @"window._options.dayRemains=36500;}"
-        @"if(window.File&&window.File.option){File.option.hasLicense=true;}"
-        @"}catch(e){}";
-    for (NSWindow *w in wins) {
-        NSMutableArray *q = [NSMutableArray arrayWithObject:[w contentView]];
-        while (q.count) {
-            NSView *v = q[0]; [q removeObjectAtIndex:0];
-            if ([v isKindOfClass:NSClassFromString(@"WKWebView")])
-                [(WKWebView *)v evaluateJavaScript:js completionHandler:nil];
-            for (NSView *s in [v subviews]) [q addObject:s];
-        }
+static NSString *_prefill_js = @""
+    @";(function(){"
+    @"var _origDefine=Object.defineProperty;"
+    @"var _lock=function(obj,key,val){"
+    @"try{_origDefine(obj,key,{get:function(){return val;},set:function(){},configurable:true});}"
+    @"catch(e){try{obj[key]=val;}catch(e2){}}"
+    @"}"
+    @"var _File=window.File||{};"
+    @"if(!_File.option){"
+    @"_origDefine(_File,'option',{"
+    @"get:function(){var _o=this._option||{};"
+    @"_lock(_o,'hasLicense',true);"
+    @"_lock(_o,'hasActivated',true);"
+    @"_lock(_o,'StableHasLicense','YES');"
+    @"_lock(_o,'DevHasLicense','YES');"
+    @"_lock(_o,'trail','ACTIVATED');"
+    @"_lock(_o,'dayRemains',36500);"
+    @"return _o;},"
+    @"set:function(v){this._option=v;},"
+    @"configurable:true"
+    @"});"
+    @"window.File=_File;"
+    @"}"
+    @"if(!window._options){"
+    @"_origDefine(window,'_options',{"
+    @"get:function(){var _o=this.__opt||{};"
+    @"_lock(_o,'hasLicense',true);_lock(_o,'hasActivated',true);"
+    @"_lock(_o,'dayRemains',36500);_lock(_o,'trail','ACTIVATED');"
+    @"return _o;},"
+    @"configurable:true"
+    @"});"
+    @"}"
+    @"})()"
+    @";(function(){"
+    @"var _noop=function(){};"
+    @"try{window.Setting=window.Setting||{};"
+    @"var _inv=window.Setting.invoke;"
+    @"window.Setting.invoke=function(c){"
+    @"if(typeof c==='string'&&c.indexOf('license')===0)return;return _inv&&_inv.apply(this,arguments);"
+    @"};"
+    @"window.Setting.showLicense=_noop;"
+    @"window.Setting.showActivated=_noop;"
+    @"window.Setting.showWelcome=_noop;"
+    @"}catch(e){}"
+    @"})()";
+
+static void _install_user_script(WKWebViewConfiguration *config) {
+    if (!config) return;
+    @try {
+        WKUserContentController *ucc = [config userContentController];
+        if (!ucc) return;
+        [ucc removeAllUserScripts];
+        WKUserScript *script = [[WKUserScript alloc] initWithSource:_prefill_js
+            injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+            forMainFrameOnly:NO];
+        [ucc addUserScript:script];
+    } @catch (NSException *e) {}
+}
+
+// Stored original IMPs (saved BEFORE method swizzling)
+static IMP _orig_wv_init = NULL;
+static IMP _orig_wv_coder = NULL;
+
+static WKWebView *_blk_wv_init(id self, SEL _cmd, NSRect frame, WKWebViewConfiguration *config) {
+    _install_user_script(config);
+    if (_orig_wv_init) return ((WKWebView*(*)(id,SEL,NSRect,WKWebViewConfiguration*))_orig_wv_init)(self, _cmd, frame, config);
+    return nil;
+}
+
+static WKWebView *_blk_wv_coder(id self, SEL _cmd, NSCoder *coder) {
+    if (_orig_wv_coder) {
+        WKWebView *wv = ((WKWebView*(*)(id,SEL,NSCoder*))_orig_wv_coder)(self, _cmd, coder);
+        if (wv) _install_user_script([wv configuration]);
+        return wv;
     }
+    return nil;
 }
 
 // ============================================================
-// DYLD constructor
+// NSWindow — block all license-related windows
+// ============================================================
+
+static IMP _orig_ns_showWindow = NULL;
+static IMP _orig_ns_orderFront = NULL;
+static IMP _orig_ns_orderFrontRegardless = NULL;
+static IMP _orig_ns_makeKeyAndOrderFront = NULL;
+
+static BOOL _is_suspect_window(NSWindow *w) {
+    if (!w) return NO;
+    NSString *cls = NSStringFromClass([w class]);
+    NSString *title = [w title] ?: @"";
+    if ([cls isEqualToString:@"WKWebViewWindow"] && title.length == 0) return YES;
+    if ([title containsString:@"License"] || [title containsString:@"Welcome"] ||
+        [title containsString:@"activation"] || [title containsString:@"激活"] ||
+        [title containsString:@"试用"]) return YES;
+    NSResponder *del = (NSResponder *)[w delegate];
+    if (del) {
+        NSString *delCls = NSStringFromClass([del class]);
+        if ([delCls containsString:@"License"] || [delCls containsString:@"Welcome"]) return YES;
+    }
+    return NO;
+}
+
+static void _blk_window_show(id self, SEL _cmd, id sender) {
+    if (_is_suspect_window((NSWindow *)self)) return;
+    if (_orig_ns_showWindow) ((void(*)(id,SEL,id))_orig_ns_showWindow)(self, _cmd, sender);
+}
+static void _blk_orderFront(id self, SEL _cmd) {
+    if (_is_suspect_window((NSWindow *)self)) return;
+    if (_orig_ns_orderFront) ((void(*)(id,SEL))_orig_ns_orderFront)(self, _cmd);
+}
+static void _blk_orderFrontRegardless(id self, SEL _cmd) {
+    if (_is_suspect_window((NSWindow *)self)) return;
+    if (_orig_ns_orderFrontRegardless) ((void(*)(id,SEL))_orig_ns_orderFrontRegardless)(self, _cmd);
+}
+static void _blk_makeKeyAndOrderFront(id self, SEL _cmd, id sender) {
+    if (_is_suspect_window((NSWindow *)self)) return;
+    if (_orig_ns_makeKeyAndOrderFront) ((void(*)(id,SEL,id))_orig_ns_makeKeyAndOrderFront)(self, _cmd, sender);
+}
+
+// ============================================================
+// DYLD constructor — runs before Typora's main()
 // ============================================================
 
 __attribute__((constructor))
 static void _activate(void) {
     @autoreleasepool {
-        // Hook class methods (delayed — wait for class to load)
+        
+        // --- Early hooks (before any instance created) ---
+        
+        // WKWebView: pre-inject our JS patch into every new instance
+        {
+            Class wvCls = NSClassFromString(@"WKWebView");
+            if (wvCls) {
+                _orig_wv_init = [wvCls instanceMethodForSelector:@selector(initWithFrame:configuration:)];
+                _orig_wv_coder = [wvCls instanceMethodForSelector:@selector(initWithCoder:)];
+                _h(wvCls, @selector(initWithFrame:configuration:), (IMP)_blk_wv_init);
+                _h(wvCls, @selector(initWithCoder:), (IMP)_blk_wv_coder);
+            }
+        }
+        
+        // NSWindow: block suspect windows
+        {
+            Class winCls = NSClassFromString(@"NSWindow");
+            if (winCls) {
+                _orig_ns_showWindow = [winCls instanceMethodForSelector:@selector(showWindow:)];
+                _orig_ns_orderFront = [winCls instanceMethodForSelector:@selector(orderFront)];
+                _orig_ns_orderFrontRegardless = [winCls instanceMethodForSelector:@selector(orderFrontRegardless)];
+                _orig_ns_makeKeyAndOrderFront = [winCls instanceMethodForSelector:@selector(makeKeyAndOrderFront:)];
+                _h(winCls, @selector(showWindow:), (IMP)_blk_window_show);
+                _h(winCls, @selector(orderFront), (IMP)_blk_orderFront);
+                _h(winCls, @selector(orderFrontRegardless), (IMP)_blk_orderFrontRegardless);
+                _h(winCls, @selector(makeKeyAndOrderFront:), (IMP)_blk_makeKeyAndOrderFront);
+            }
+        }
+        
+        // NSAlert: block all remaining modal dialogs
+        {
+            Class alertCls = NSClassFromString(@"NSAlert");
+            if (alertCls) {
+                for (int i = 0; BLOCK_ALERT[i]; i++) {
+                    if (strchr(BLOCK_ALERT[i], ':'))
+                        _h(alertCls, sel_registerName(BLOCK_ALERT[i]), (IMP)_runmodal_block_arg);
+                    else
+                        _h(alertCls, sel_registerName(BLOCK_ALERT[i]), (IMP)_runmodal_block);
+                }
+            }
+        }
+        
+        // --- Delayed hooks (wait for LicenseManager class to load) ---
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500*NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
             Class cls = NSClassFromString([NSString stringWithUTF8String:TARGET_CLASS]);
             if (cls) {
@@ -134,7 +286,6 @@ static void _activate(void) {
                         _h(cls, sel_registerName(NOP_METHODS[i]), (IMP)_nop);
                 }
             }
-            // Suppress window controllers
             for (int i = 0; SUPPRESS_WINDOWS[i]; i++) {
                 Class wc = NSClassFromString([NSString stringWithUTF8String:SUPPRESS_WINDOWS[i]]);
                 if (wc) {
@@ -142,15 +293,6 @@ static void _activate(void) {
                     _h(wc, @selector(windowDidLoad), (IMP)_blk_load);
                 }
             }
-        });
-        
-        // Start periodic JS injection
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1500*NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-            static dispatch_source_t t;
-            t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-            dispatch_source_set_timer(t, DISPATCH_TIME_NOW, NSEC_PER_SEC, 500*NSEC_PER_MSEC);
-            dispatch_source_set_event_handler(t, ^{ @autoreleasepool { _inject([NSApp windows]); } });
-            dispatch_resume(t);
         });
     }
 }
